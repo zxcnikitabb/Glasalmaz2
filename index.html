@@ -1,0 +1,445 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Living ASCII Eye</title>
+
+<style>
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #050505;
+}
+
+body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: crosshair;
+}
+
+canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+}
+</style>
+</head>
+
+<body>
+<canvas id="eye"></canvas>
+
+<script>
+const canvas = document.getElementById("eye");
+const ctx = canvas.getContext("2d");
+
+const CHARSET = ")(;:/-.,?!’@“&";
+const TAU = Math.PI * 2;
+
+let width, height, cols, rows;
+let cellW = 9;
+let cellH = 15;
+
+let mouse = { x: 0, y: 0 };
+let pupil = { x: 0, y: 0 };
+let velocity = 0;
+
+let blink = 0;
+let blinking = false;
+let nextBlink = 0;
+let lastTime = 0;
+let time = 0;
+
+let microX = 0;
+let microY = 0;
+let targetMicroX = 0;
+let targetMicroY = 0;
+let nextSaccade = 0;
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = t => t * t * (3 - 2 * t);
+
+function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    width = window.innerWidth;
+    height = window.innerHeight;
+
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const scale = Math.min(width / 110, height / 48);
+
+    cellW = Math.max(5, scale * 0.88);
+    cellH = cellW * 1.65;
+
+    cols = Math.ceil(width / cellW);
+    rows = Math.ceil(height / cellH);
+
+    mouse.x = width / 2;
+    mouse.y = height / 2;
+}
+
+window.addEventListener("resize", resize);
+
+window.addEventListener("mousemove", e => {
+    mouse.x = e.clientX;
+    mouse.y = e.clientY;
+});
+
+window.addEventListener("touchmove", e => {
+    if (e.touches.length) {
+        mouse.x = e.touches[0].clientX;
+        mouse.y = e.touches[0].clientY;
+    }
+}, { passive: true });
+
+window.addEventListener("click", () => {
+    if (!blinking) {
+        blinking = true;
+        blink = 0;
+    }
+});
+
+resize();
+
+function scheduleBlink() {
+    nextBlink = time + 3 + Math.random() * 4;
+}
+
+scheduleBlink();
+
+function distance(x1, y1, x2, y2) {
+    return Math.hypot(x1 - x2, y1 - y2);
+}
+
+// Форма глазной щели
+function eyeShape(x) {
+    return 0.34 * Math.pow(Math.abs(x), 1.65);
+}
+
+function irisColor(v, angle) {
+    const fiber = Math.sin(angle * 31 + v * 90);
+    const wave = Math.sin(angle * 13 - v * 35);
+
+    const light = clamp(
+        0.5 + fiber * 0.18 + wave * 0.13 + (1 - v) * 0.15,
+        0, 1
+    );
+
+    const r = Math.floor(65 + light * 145);
+    const g = Math.floor(27 + light * 110);
+    const b = Math.floor(9 + light * 30);
+
+    return `rgb(${r},${g},${b})`;
+}
+
+// Выбор символа по яркости
+function glyph(brightness, angle, seed) {
+    const chars = ".,-’/)(:;?!&@“";
+    const index = clamp(
+        Math.floor((1 - brightness) * (chars.length - 1)),
+        0,
+        chars.length - 1
+    );
+
+    return chars[index];
+}
+
+function draw() {
+    const cx = width / 2;
+    const cy = height / 2;
+
+    const eyeW = Math.min(width * 0.82, height * 1.65);
+    const eyeH = eyeW * 0.43;
+
+    const nx = (mouse.x - cx) / (width * 0.5);
+    const ny = (mouse.y - cy) / (height * 0.5);
+
+    const speed = distance(mouse.x, mouse.y, pupil.x + cx, pupil.y + cy);
+    velocity = lerp(velocity, speed / 100, 0.08);
+
+    // Микродвижения
+    if (time > nextSaccade) {
+        targetMicroX = (Math.random() - 0.5) * 3;
+        targetMicroY = (Math.random() - 0.5) * 2;
+        nextSaccade = time + 0.15 + Math.random() * 0.5;
+    }
+
+    microX = lerp(microX, targetMicroX, 0.12);
+    microY = lerp(microY, targetMicroY, 0.12);
+
+    // Плавное слежение
+    const targetX = clamp(nx, -1, 1) * eyeW * 0.075;
+    const targetY = clamp(ny, -1, 1) * eyeH * 0.11;
+
+    pupil.x = lerp(pupil.x, targetX + microX, 0.055);
+    pupil.y = lerp(pupil.y, targetY + microY, 0.055);
+
+    // Моргание
+    if (!blinking && time >= nextBlink) {
+        blinking = true;
+        blink = 0;
+    }
+
+    if (blinking) {
+        blink += 0.075;
+
+        if (blink >= 1) {
+            blinking = false;
+            blink = 0;
+            scheduleBlink();
+        }
+    }
+
+    const blinkAmount = blinking
+        ? Math.sin(Math.min(blink, 1) * Math.PI)
+        : 0;
+
+    const open = 1 - blinkAmount * 0.98;
+
+    const irisX = cx + pupil.x;
+    const irisY = cy + pupil.y;
+
+    const radius = eyeH * 0.35;
+    const pupilRadius = radius * (
+        0.34 + 0.035 * Math.sin(time * 1.4) +
+        clamp(velocity, 0, 1) * 0.025
+    );
+
+    ctx.fillStyle = "#050505";
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.font = `${cellH * 0.92}px monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    const startX = Math.floor(cols / 2);
+    const startY = Math.floor(rows / 2);
+
+    for (let j = -Math.ceil(eyeH / cellH * 1.3);
+         j <= Math.ceil(eyeH / cellH * 1.3); j++) {
+
+        for (let i = -Math.ceil(eyeW / cellW * 0.55);
+             i <= Math.ceil(eyeW / cellW * 0.55); i++) {
+
+            const x = i * cellW / (eyeW / 2);
+            const y = j * cellH / (eyeH / 2);
+
+            const px = cx + i * cellW;
+            const py = cy + j * cellH;
+
+            if (Math.abs(x) > 1.15 || Math.abs(y) > 1.3) continue;
+
+            const upper = -0.02 - eyeShape(x);
+            const lower = 0.02 + eyeShape(x);
+
+            const aperture = Math.abs(x) < 1 &&
+                y >= upper && y <= lower;
+
+            const irisDX = (px - irisX) / (radius * (
+                1 - Math.abs(nx) * 0.12
+            ));
+            const irisDY = (py - irisY) / radius;
+
+            const irisDist = Math.sqrt(irisDX ** 2 + irisDY ** 2);
+            const angle = Math.atan2(irisDY, irisDX);
+
+            let char = " ";
+            let color = "#050505";
+
+            // Веки и ресницы
+            const lidDist = Math.min(
+                Math.abs(y - upper),
+                Math.abs(y - lower)
+            );
+
+            if (Math.abs(x) < 1.13 && lidDist < 0.11) {
+                char = lidDist < 0.035 ? "@" :
+                    lidDist < 0.07 ? ")" : "/";
+
+                color = "#8c6561";
+            }
+
+            // Склера
+            if (aperture) {
+                const sphere = Math.sqrt(
+                    Math.max(0, 1 - x * x * 0.65 - y * y * 0.8)
+                );
+
+                const edge = clamp(
+                    1 - Math.abs(x) * 0.55 - Math.abs(y) * 0.3,
+                    0, 1
+                );
+
+                let brightness = clamp(
+                    0.3 + sphere * 0.65 * edge,
+                    0, 1
+                );
+
+                const veins = Math.sin(
+                    angle * 9 + x * 35 + y * 18
+                );
+
+                const side = Math.pow(Math.abs(x), 5);
+
+                if (Math.abs(x) > 0.65 && veins > 0.45) {
+                    char = veins > 0.85 ? "/" : "!";
+                    color = `rgba(190,25,40,${0.25 + side * 0.7})`;
+                } else {
+                    char = glyph(brightness, angle, i + j);
+
+                    const shade = Math.floor(
+                        100 + brightness * 145
+                    );
+
+                    color = `rgb(${shade},${shade},${shade})`;
+                }
+            }
+
+            // Радужка
+            if (aperture && irisDist < 1.08) {
+                const outer = irisDist > 0.91;
+                const inner = irisDist < 0.39;
+
+                if (outer) {
+                    char = "&&";
+                    char = "&";
+                    color = "#21110d";
+                } else if (inner) {
+                    char = "@";
+                    color = "#050505";
+                } else {
+                    const fiber = Math.sin(
+                        angle * 57 + irisDist * 23
+                    );
+
+                    char = fiber > 0.3 ? "/" :
+                        fiber < -0.35 ? ")" : ":";
+
+                    color = irisColor(irisDist, angle);
+                }
+            }
+
+            // Зрачок
+            if (aperture && irisDist < pupilRadius / radius) {
+                char = "@";
+                color = "#000000";
+            }
+
+            // Отражение света на роговице
+            const highlightX = irisX - radius * 0.27;
+            const highlightY = irisY - radius * 0.34;
+
+            const highlightDist = distance(
+                px, py, highlightX, highlightY
+            );
+
+            if (aperture && irisDist < 0.82 &&
+                highlightDist < radius * 0.10) {
+                char = highlightDist < radius * 0.035 ? "." : ",";
+                color = "#ffffff";
+            }
+
+            // Дополнительный блик
+            if (aperture && irisDist < 0.8 &&
+                highlightDist < radius * 0.16 &&
+                Math.sin(time * 1.5) > 0.92) {
+                char = ".";
+                color = "#ffffff";
+            }
+
+            // Моргание: закрывающиеся веки
+            const blinkBoundary = blinkAmount * 0.58;
+
+            if (Math.abs(x) < 1.15 &&
+                (y < upper + blinkBoundary ||
+                 y > lower - blinkBoundary)) {
+
+                if (blinkAmount > 0.04) {
+                    char = blinkAmount > 0.85 ? "@" : ")";
+                    color = "#68403b";
+                }
+            }
+
+            // Ресницы
+            if (Math.abs(x) < 1.08) {
+                const lash = Math.sin(i * 3.7 + 1);
+
+                if (y < upper && lash > 0.72 &&
+                    y > upper - 0.18) {
+                    char = "/";
+                    color = "#b58b80";
+                }
+
+                if (y > lower && lash < -0.75 &&
+                    y < lower + 0.16) {
+                    char = "(";
+                    color = "#9c7169";
+                }
+            }
+
+            if (char !== " ") {
+                // Пульсация сосудов
+                if (color.includes("rgba")) {
+                    const pulse = 0.85 +
+                        0.15 * Math.sin(time * 3.2);
+                    ctx.globalAlpha = pulse;
+                } else {
+                    ctx.globalAlpha = 1;
+                }
+
+                ctx.fillStyle = color;
+                ctx.fillText(char, px, py);
+                ctx.globalAlpha = 1;
+            }
+        }
+    }
+
+    // Углублённая тень под глазом
+    ctx.save();
+    const gradient = ctx.createRadialGradient(
+        cx, cy + eyeH * 0.55, eyeH * 0.1,
+        cx, cy + eyeH * 0.55, eyeH * 0.8
+    );
+
+    gradient.addColorStop(0, "rgba(80,20,20,0.10)");
+    gradient.addColorStop(1, "rgba(0,0,0,0)");
+
+    ctx.fillStyle = gradient;
+    ctx.fillRect(
+        cx - eyeW, cy - eyeH,
+        eyeW * 2, eyeH * 2
+    );
+    ctx.restore();
+}
+
+function animate(timestamp) {
+    if (!lastTime) lastTime = timestamp;
+
+    const dt = Math.min((timestamp - lastTime) / 1000, 0.05);
+    lastTime = timestamp;
+    time += dt;
+
+    draw();
+
+    requestAnimationFrame(animate);
+}
+
+requestAnimationFrame(animate);
+
+</script>
+</body>
+</html>
